@@ -25,7 +25,9 @@ export type OfficialCellStatus = 'written' | 'empty' | 'unknown' | 'not_applicab
   'translation_pending' | 'translation_failed' | 'manual_mapping' | 'evidence_required' |
   'invalid_value' | 'protected' | 'out_of_scope' | 'overflow' | 'source_conflict' | 'restricted' |
   /** SES: hidden by the sheet's construction type; the template cell is left as it is. */
-  'condition_hidden';
+  'condition_hidden' |
+  /** Imported from the sources and not yet confirmed by the team: never written (28.11.2026). */
+  'source_unconfirmed';
 export type OfficialFieldResult = {
   controlId: string; systemId: string | null; fieldId?: string; columnId?: string;
   sheet: string; ranges: string[]; status: OfficialCellStatus; message: string;
@@ -193,6 +195,7 @@ const messages: Record<OfficialCellStatus, string> = {
   source_conflict: 'התרגום או מבנה השורות אינם תואמים לגרסת המקור.',
   restricted: 'פרטי קשר מוגבלים אינם ממולאים אוטומטית.',
   condition_hidden: 'השאלה אינה רלוונטית לסוג המבנה שנבחר.',
+  source_unconfirmed: 'תוכן שיובא מהמקורות ועדיין לא אושר בידי הצוות. הוא לא נכתב לקובץ.',
 };
 
 /** Creates a fresh working copy, never modifies the source template or snapshots. */
@@ -281,6 +284,8 @@ export async function buildOfficialWorkbook(input: OfficialWorkbookInput): Promi
     result.engineeringReviewed = reviewed?.verdict === 'approved' && reviewed.fingerprint === fingerprint(answer);
     if (answer.status === 'unknown') { setStatus('unknown'); continue; }
     if (answer.status === 'na') { setStatus('not_applicable'); continue; }
+    // Only answers a person wrote or confirmed reach the workbook; imported suggestions wait for the team.
+    if (result.sourceReviewPending) { setStatus('source_unconfirmed'); continue; }
     if (isEvidence(schema, field, column)) { setStatus('evidence_required'); continue; }
     if (schema.manual_review_before_source_export || field.needsClarification || schema.type === 'linked_record_picker') { setStatus('manual_mapping'); continue; }
     if (!refs?.length || (field.kind !== 'table' && refs.length !== 1) || (field.kind !== 'table' && schema.type === 'repeating_table_column')) { setStatus('manual_mapping'); continue; }
