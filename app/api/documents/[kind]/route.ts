@@ -5,7 +5,7 @@ import { computeReadiness, readinessFilename, type ReadinessLabels, type RuleWar
 import { evaluateRules } from '@/lib/rule-checks';
 import { isolateLtr } from '@/lib/bidi';
 import { coverage } from '@/lib/catalog';
-import { getTranslationSnapshot } from '@/lib/translation';
+import { getTranslationSnapshot, documentFieldIds } from '@/lib/translation';
 import { translationConfig } from '@/lib/translation-runtime';
 
 export const dynamic = 'force-dynamic';
@@ -84,7 +84,9 @@ export async function GET(request: Request, { params }: Context) {
       report: workbook.report, sheets: workbook.sheets, sheetView, scope, readiness,
       canProcess: member.role !== 'reviewer',
       translationsSummary: {
+        // documentStatus: only the fields written to this workbook (the page translates those first).
         systems: translations.map(item => ({ id: item.systemId, revision: item.sourceRevision, status: item.status,
+          documentStatus: [...documentFieldIds(item.systemId, kind)].some(fieldId => item.fieldStates[fieldId] === 'pending' || item.fieldStates[fieldId] === 'failed') ? 'pending' as const : 'ready' as const,
           completedFields: item.completedFields, totalFields: item.totalFields, providerConfigured: item.providerConfigured,
           retryAt: item.retryAt, retryable: item.retryable, errorCode: item.errorCode })),
         completedFields: translations.reduce((count, item) => count + item.completedFields, 0),

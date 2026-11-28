@@ -11,12 +11,14 @@ import {rangeBounds} from '@/lib/official-location';
 import styles from './official-document.module.css';
 
 type DocumentKind='esf'|'ases'|'ses';
-type TranslationSummary={systems:{id:string;revision:number;status:string;completedFields:number;totalFields:number;providerConfigured:boolean;retryAt?:string|null;retryable?:boolean;errorCode?:string}[];completedFields:number;totalFields:number;providerConfigured:boolean;pendingSystems:number};
+type TranslationSummary={systems:{id:string;revision:number;status:string;documentStatus?:'ready'|'pending';completedFields:number;totalFields:number;providerConfigured:boolean;retryAt?:string|null;retryable?:boolean;errorCode?:string}[];completedFields:number;totalFields:number;providerConfigured:boolean;pendingSystems:number};
 type DocumentResponse={report:OfficialWorkbookReport;sheets:OfficialWorkbookSheet[];sheetView:WorkbookPreview;translationsSummary:TranslationSummary;scope:{systemIds:string[];includesCoordinator:boolean;complete:boolean};canProcess:boolean;readiness:DocumentReadiness};
 const formulaLabel='Calculation pending in Excel';
 const cellStatus:Record<string,string>={written:'תשובת BIU',empty:'טרם מולא',unknown:'מידע פתוח',not_applicable:'אי־תחולה לבדיקה',translation_pending:'ממתין לאנגלית',translation_failed:'עדכון האנגלית לא הושלם',manual_mapping:'נדרש מיפוי ידני',evidence_required:'נדרשת ראיה',invalid_value:'הערך דורש בדיקה',protected:'תא תבנית מוגן',out_of_scope:'מחוץ להיקף הגישה',overflow:'התוכן חורג מטווח התבנית',source_conflict:'מקורות דורשים בירור',restricted:'תא מוגבל',condition_hidden:'לא רלוונטי לסוג המבנה'};
+/** Only the fields this workbook needs; other answers translate when their team opens its system. */
+const documentPending=(system:TranslationSummary['systems'][number])=>(system.documentStatus??system.status)!=='ready';
 const retryCandidate=(system:TranslationSummary['systems'][number])=>!['ready','provider_unconfigured'].includes(system.status)&&(system.status!=='failed'||system.retryable===true);
-const canTranslate=(summary:TranslationSummary)=>summary.providerConfigured&&summary.pendingSystems>0&&summary.systems.some(system=>retryCandidate(system)&&(!system.retryAt||Date.parse(system.retryAt)<=Date.now()));
+const canTranslate=(summary:TranslationSummary)=>summary.providerConfigured&&summary.systems.some(system=>documentPending(system)&&retryCandidate(system)&&(!system.retryAt||Date.parse(system.retryAt)<=Date.now()));
 function columnName(value:number){let result='';while(value){value--;result=String.fromCharCode(65+value%26)+result;value=Math.floor(value/26);}return result;}
 
 /** Uses the template's actual sparse cell grid; it never evaluates spreadsheet formulas. */
@@ -78,18 +80,18 @@ export function OfficialDocument({kind,initialSheet='',focusCell=''}:{kind:Docum
  // The deep-linked cell is shown only on the sheet it belongs to, and scrolled to once.
  const focusActive=!!focus&&!!data&&(!initialSheet||data.sheetView.name===initialSheet);
  useEffect(()=>{if(!focusActive||scrolledFocus.current)return;scrolledFocus.current=true;document.getElementById('highlighted-cell')?.scrollIntoView({block:'center',inline:'center',behavior:'instant'});},[focusActive]);
- useEffect(()=>{if(data?.canProcess)for(const system of data.translationsSummary.systems)if(system.status!=='ready'&&system.revision>0)void scheduleLocalTranslation(system.id,system.revision);},[data]);
+ useEffect(()=>{if(data?.canProcess)for(const system of data.translationsSummary.systems)if(documentPending(system)&&system.revision>0)void scheduleLocalTranslation(system.id,system.revision,false,kind);},[data,kind]);
  useEffect(()=>{const completed=()=>void load(sheetRef.current,true);window.addEventListener('biu-translation-complete',completed);return()=>window.removeEventListener('biu-translation-complete',completed);},[load]);
  async function retryTranslations(){
   if(!data?.canProcess)return;setRetrying(true);setRetryMessage('');
-  try{for(const system of data.translationsSummary.systems)if(system.status!=='ready'&&system.revision>0){setRetrySystem(system.id);await scheduleLocalTranslation(system.id,system.revision,true);}await load(sheetRef.current,true);setRetryMessage('מצב התרגום עודכן.');}
+  try{for(const system of data.translationsSummary.systems)if(documentPending(system)&&system.revision>0){setRetrySystem(system.id);await scheduleLocalTranslation(system.id,system.revision,true,kind);}await load(sheetRef.current,true);setRetryMessage('מצב התרגום עודכן.');}
   finally{setRetrying(false);setRetrySystem('');}
  }
  function chooseSheet(name:string){if(name===data?.sheetView.name)return;scrollRef.current?.scrollTo({top:0,left:0});void load(name);}
  function tabKey(event:KeyboardEvent<HTMLButtonElement>){const list=event.currentTarget.parentElement;const tabs=Array.from(list?.querySelectorAll<HTMLButtonElement>('[role="tab"]')||[]);const index=tabs.indexOf(event.currentTarget);let next=-1;if(event.key==='ArrowRight')next=(index+1)%tabs.length;else if(event.key==='ArrowLeft')next=(index-1+tabs.length)%tabs.length;else if(event.key==='Home')next=0;else if(event.key==='End')next=tabs.length-1;if(next>=0){event.preventDefault();tabs[next]?.focus();}}
  function fitWidth(){if(!data||!scrollRef.current)return;const width=data.sheetView.columns.reduce((sum,column)=>sum+(column.hidden?0:column.width),42);setZoom(Math.max(.25,Math.min(1.5,(scrollRef.current.clientWidth-40)/width)));}
  const title=kind.toUpperCase(),summary=data?.translationsSummary,formulaCount=data?.sheetView.cells.filter(cell=>cell.formula).length||0;
- const failedSystems=summary?.systems.filter(system=>system.status!=='ready')??[],failureMessages:string[]=[],retryFailures=failedSystems,nextRetry=failedSystems.length>0,cooldown=0;
+ const failedSystems=summary?.systems.filter(documentPending)??[],failureMessages:string[]=[],retryFailures=failedSystems,nextRetry=failedSystems.length>0,cooldown=0;
  return <div className={styles.page}>
   <a className="skip-link" href="#document-main">דילוג למסמך</a>
   <header className={styles.header}><a className={styles.brand} href="/" aria-label="BIU Racing, חזרה למערכות"><img src="/brand/biu-racing.png" alt="BIU Racing"/><span><bdi>BIU RACING</bdi><small>BAR-ILAN FORMULA</small></span></a><nav aria-label="מסמכי הקבוצה" className={styles.documentNav}><a href="/documents/esf" aria-current={kind==='esf'?'page':undefined}>ESF</a><a href="/documents/ases" aria-current={kind==='ases'?'page':undefined}>ASES</a><a href="/documents/ses" aria-current={kind==='ses'?'page':undefined}>SES</a><a href="/" className={styles.back}>חזרה למערכות <span aria-hidden="true">↩</span></a></nav></header>

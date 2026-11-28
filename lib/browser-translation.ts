@@ -34,19 +34,21 @@ export function subscribeLocalTranslation(id:string,listener:(state:LocalTransla
  const current=states.get(id);if(current)listener(current);
  return()=>{set.delete(listener);if(!set.size)listeners.delete(id);};
 }
-export function scheduleLocalTranslation(id:string,revision:number,retry=false):Promise<void>{
+/** `document`: translate only the fields written to that workbook (the document page), so they finish first. */
+export function scheduleLocalTranslation(id:string,revision:number,retry=false,document?:'esf'|'ases'|'ses'):Promise<void>{
  if(typeof window==='undefined'||revision<1)return Promise.resolve();
- const previous=jobs.get(id);
+ const jobKey=document?`${id}|${document}`:id;
+ const previous=jobs.get(jobKey);
  if(previous&&previous.revision>=revision&&!retry)return previous.promise;
  const job={revision,promise:Promise.resolve()};
- jobs.set(id,job);publish(id,{revision,phase:'queued',message:'העברית נשמרה. מכינים את התרגום המקומי…'});
+ jobs.set(jobKey,job);publish(id,{revision,phase:'queued',message:'העברית נשמרה. מכינים את התרגום המקומי…'});
  job.promise=sequence.catch(()=>{}).then(async()=>{
-  const active=()=>jobs.get(id)===job;
+  const active=()=>jobs.get(jobKey)===job;
   if(!active())return;
-  const url=`/api/systems/${encodeURIComponent(id)}/translation`;
+  const url=`/api/systems/${encodeURIComponent(id)}/translation`,scope=document?`&document=${document}`:'';
   let snapshot:TranslationSnapshot|undefined;
   try{
-   snapshot=await request<TranslationSnapshot>(url+'?revision='+revision);
+   snapshot=await request<TranslationSnapshot>(url+'?revision='+revision+scope);
    if(!active()||!snapshot.isCurrent)return;
    if(snapshot.errorCode)throw new Error(snapshot.errorCode);
    const total=snapshot.pendingChunkCount,attempted=new Set<string>();let done=0,failed=0,lastFailure='';
@@ -63,13 +65,13 @@ export function scheduleLocalTranslation(id:string,revision:number,retry=false):
      }catch(error){lastFailure=error instanceof Error?error.message:'LOCAL_ENGINE_FAILED';console.warn('Local translation failed:',lastFailure);failed++;continue;}
      if(!active())return;
      // One rejected text must not stop the rest; a changed source (409) still stops the job.
-     try{snapshot=await request<TranslationSnapshot>(url,{method:'POST',body:JSON.stringify({action:'complete',sourceRevision:revision,sourceHash:snapshot.sourceHash,model:snapshot.model,results:[{key:chunk.key,text}]})});}
+     try{snapshot=await request<TranslationSnapshot>(url+(document?`?document=${document}`:''),{method:'POST',body:JSON.stringify({action:'complete',sourceRevision:revision,sourceHash:snapshot.sourceHash,model:snapshot.model,results:[{key:chunk.key,text}]})});}
      catch(error){if((error as {status?:number}).status!==422)throw error;lastFailure='INVALID_LOCAL_TRANSLATION';failed++;continue;}
      done++;
     }
    }
    if(!active())return;
-   if(failed||snapshot.status!=='ready')publish(id,{revision,phase:'error',message:/PROTECTED_TEXT_CHANGED|INVALID_LOCAL_TRANSLATION/.test(lastFailure)?`${failed===1?'תשובה אחת לא תורגמה':`${failed} תשובות לא תורגמו`} אוטומטית, כי המספרים או הסימונים לא נשמרו בתרגום. העברית נשמרה; אפשר לכתוב את האנגלית ידנית בשדה עצמו או לפשט את הניסוח.`:'מנוע התרגום לא השלים את הפעולה. העברית נשמרה; בדקו את החיבור לאינטרנט ונסו שוב.',snapshot,done,total});
+   if(failed||(document?snapshot.pendingChunkCount>0:snapshot.status!=='ready'))publish(id,{revision,phase:'error',message:/PROTECTED_TEXT_CHANGED|INVALID_LOCAL_TRANSLATION/.test(lastFailure)?`${failed===1?'תשובה אחת לא תורגמה':`${failed} תשובות לא תורגמו`} אוטומטית, כי המספרים או הסימונים לא נשמרו בתרגום. העברית נשמרה; אפשר לכתוב את האנגלית ידנית בשדה עצמו או לפשט את הניסוח.`:'מנוע התרגום לא השלים את הפעולה. העברית נשמרה; בדקו את החיבור לאינטרנט ונסו שוב.',snapshot,done,total});
    else publish(id,{revision,phase:'ready',message:'התרגום לאנגלית נשמר אוטומטית.',snapshot,done,total});
    window.dispatchEvent(new CustomEvent('biu-translation-complete',{detail:{id,revision}}));
   }catch(error){
