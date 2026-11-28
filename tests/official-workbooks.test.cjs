@@ -28,7 +28,7 @@ const input=e=>({systemId:e.systemId??'COORDINATOR',fieldId:e.fieldId});
 const reportEntry=(w,id)=>w.report.fields.find(f=>f.controlId===id);
 const partCache=new WeakMap();
 const cell=(w,e,ref=e.official.ranges[0])=>{if(!partCache.has(w))partCache.set(w,unzipSync(w.bytes));const p=templates[w.report.kind].sheets.find(s=>s.name===e.official.sheet).path;return new RegExp('<c\\b[^>]*r="'+ref+'"[^>]*?(?:/>|>[\\s\\S]*?</c>)').exec(strFromU8(partCache.get(w)[p]))?.[0]??'';};
-const buildAnswer=async (e,value,status='answered',translated=value,options={})=>{const i=input(e),s=snapshot(i.systemId,{[i.fieldId]:{status,value,sourceReview:'pending'}});return buildOfficialWorkbook({kind:e.official.document.toLowerCase(),snapshots:[s],translations: options.noTranslation?[]:[{...translation(s,{[i.fieldId]:{...s.answers[i.fieldId],value:translated}}),...options.translation}]});};
+const buildAnswer=async (e,value,status='answered',translated=value,options={})=>{const i=input(e),s=snapshot(i.systemId,{[i.fieldId]:{status,value,sourceReview:options.sourceReview??'confirmed'}});return buildOfficialWorkbook({kind:e.official.document.toLowerCase(),snapshots:[s],translations: options.noTranslation?[]:[{...translation(s,{[i.fieldId]:{...s.answers[i.fieldId],value:translated}}),...options.translation}]});};
 
 test('both original template checksums, complete mappings and every unmodified OOXML part are preserved',async()=>{
  for(const [kind,count] of [['esf',272],['ases',453]]){
@@ -63,7 +63,9 @@ test('blank input defaults are cleared while formula and locked defaults remain 
 test('numeric values stay typed and units, paragraphs, unknown/NA and stale template defaults cannot become final values',async()=>{
  const e=coverage.find(e=>e.inputSchema.type==='number_with_unit_and_source'&&!e.columnId&&!e.privateContact&&e.official.ranges.length===1&&!e.official.ranges[0].includes(':')&&!e.inputSchema.manual_review_before_source_export&&!entryField(e)?.needsClarification);
  assert.ok(e);
- const w=await buildAnswer(e,'20');assert.equal(reportEntry(w,e.id).status,'written');assert.match(cell(w,e),/<v>20<\/v>/);assert.equal(w.report.writtenCells[0].type,'number');assert.equal(reportEntry(w,e.id).sourceReviewPending,true);
+ const w=await buildAnswer(e,'20');assert.equal(reportEntry(w,e.id).status,'written');assert.match(cell(w,e),/<v>20<\/v>/);assert.equal(w.report.writtenCells[0].type,'number');assert.equal(reportEntry(w,e.id).sourceReviewPending,false);
+ // 28.11.2026: an imported answer the team has not confirmed is never written.
+ const pending=await buildAnswer(e,'20','answered','20',{sourceReview:'pending'});assert.equal(reportEntry(pending,e.id).status,'source_unconfirmed');assert.doesNotMatch(cell(pending,e),/<v>20<\/v>/);assert.equal(reportEntry(pending,e.id).sourceReviewPending,true);
  for(const value of ['20 Ah','20; calculated','1,2','=1+1','Infinity','1234567890123456']){const bad=await buildAnswer(e,value);assert.equal(reportEntry(bad,e.id).status,'invalid_value',value);assert.equal(bad.report.writtenCells.length,0);}
  for(const [status,expected] of [['unknown','unknown'],['na','not_applicable']]){const unknown=await buildAnswer(e,'20',status);assert.equal(reportEntry(unknown,e.id).status,expected);assert.equal(unknown.report.writtenCells.length,0);}
 });

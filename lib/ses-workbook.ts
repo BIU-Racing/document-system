@@ -47,7 +47,7 @@ const messages:Partial<Record<OfficialCellStatus,string>>={
  protected:'כתובת מוגנת, נוסחה, תא שאינו עוגן מיזוג או יעד שאינו קלט מאומת.',
  invalid_value:'ערך או כתובת אינם תקינים, או שתא נבחר יותר מפעם אחת. הטבלה לא נכתבה חלקית.',
  manual_mapping:'אימות Excel תלוי בנוסחה או ברשימה דינמית; התא מחייב בדיקה ב־Excel.',
- unknown:'המידע טרם נקבע.',not_applicable:'אי־תחולה ממתינה לבדיקה.',
+ unknown:'המידע טרם נקבע.',source_unconfirmed:'תוכן שיובא מהמקורות ועדיין לא אושר בידי הצוות. הוא לא נכתב לקובץ.',not_applicable:'אי־תחולה ממתינה לבדיקה.',
  condition_hidden:'השאלה אינה רלוונטית לסוג המבנה שנבחר; התא נשאר כפי שהוא בתבנית.'
 };
 const fixedCellConflict='הכתובת שייכת לתא שיש לו שאלה קבועה. יש להזין את הערך בשאלה עצמה; השורה לא נכתבה.';
@@ -83,6 +83,8 @@ export async function buildSesWorkbook(input:OfficialWorkbookInput):Promise<Offi
   result.engineeringReviewed=reviewed?.verdict==='approved'&&reviewed.fingerprint===fingerprint(answer);
   if(field.kind==='file'){finish('evidence_required');continue;}
   if(answer.status==='unknown'){finish('unknown');continue;}if(answer.status==='na'){finish('not_applicable');continue;}
+  // Only answers a person wrote or confirmed reach the workbook; imported suggestions wait for the team.
+  if(result.sourceReviewPending){finish('source_unconfirmed');continue;}
   const fixed=(field as unknown as {officialTemplate:{cell?:string;fixed?:boolean}}).officialTemplate;
   if(fixed.fixed&&fixed.cell){
    // Fixed field: exactly one predetermined cell; never a user-supplied address.

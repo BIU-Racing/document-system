@@ -118,6 +118,7 @@ export function controlReasons(field: OfficialFieldResult, answers?: Answers): R
     case 'source_conflict': reasons.push('source_mismatch'); break;
     case 'translation_pending': reasons.push('translation_pending'); break;
     case 'translation_failed': reasons.push('translation_failed'); break;
+    case 'source_unconfirmed': reasons.push('source_review'); break;
     case 'manual_mapping':
     case 'protected': reasons.push('mapping_unresolved'); break;
     case 'evidence_required': reasons.push('evidence_placement'); break;
