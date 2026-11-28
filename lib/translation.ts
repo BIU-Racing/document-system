@@ -15,10 +15,15 @@ export type TranslationSnapshot={
  model:string;promptVersion:string;pendingChunks:TranslationChunk[];pendingChunkCount:number;engine:'browser-local';
 };
 export type TranslationDocument='esf'|'ases'|'ses';
-/** Fields of one system that are written to one official workbook: the document page translates these first. */
-export function documentFieldIds(systemId:string,document:TranslationDocument):Set<string>{
- if(document==='ses')return new Set(systemId==='SES'?getFields(systemId).filter(field=>!!field.officialTemplate).map(field=>field.id):[]);
- return new Set(coverage.entries.filter(entry=>entry.fieldId&&(entry.systemId??'COORDINATOR')===systemId&&entry.official.document.toLowerCase()===document).map(entry=>entry.fieldId as string));
+/**
+ * Fields of one system that are written to one official workbook: the document page translates these first.
+ * With `answers`, a "טרם נקבע" / not-applicable answer is left out: the export writes nothing for it.
+ */
+export function documentFieldIds(systemId:string,document:TranslationDocument,answers?:Answers):Set<string>{
+ const ids=document==='ses'
+  ?(systemId==='SES'?getFields(systemId).filter(field=>!!field.officialTemplate).map(field=>field.id):[])
+  :coverage.entries.filter(entry=>entry.fieldId&&(entry.systemId??'COORDINATOR')===systemId&&entry.official.document.toLowerCase()===document).map(entry=>entry.fieldId as string);
+ return new Set(answers?ids.filter(id=>!answers[id]||answers[id].status==='answered'):ids);
 }
 export const translationDocument=(value:string|null):TranslationDocument|undefined=>value==='esf'||value==='ases'||value==='ses'?value:undefined;
 const jobId=(id:string,revision:number)=>`${id}:${revision}:${TRANSLATION_VERSION}`;
@@ -37,7 +42,7 @@ export async function getTranslationSnapshot(db:D1Database,snapshot:Pick<SystemS
  const current=await db.prepare('SELECT revision FROM submissions WHERE id=?').bind(snapshot.id).first<{revision:number}>();
  const job=await db.prepare('SELECT source_hash,updated_at FROM translation_jobs WHERE id=?').bind(jobId(snapshot.id,snapshot.revision)).first<{source_hash:string;updated_at:string}>();
  const pending=[...new Map(plan.chunks.filter(chunk=>!cache.has(chunk.key)).map(chunk=>[chunk.key,chunk])).values()];
- const scope=document?documentFieldIds(snapshot.id,document):undefined;
+ const scope=document?documentFieldIds(snapshot.id,document,snapshot.answers):undefined;
  const scoped=scope?pending.filter(chunk=>scope.has(chunk.fieldId)):pending;
  let status:TranslationStatus=pending.length?(assembled.completedFields?'partial':'queued'):'ready',errorCode:string|undefined;
  if(job&&job.source_hash!==hash){status='failed';errorCode='SOURCE_HASH_MISMATCH';assembled.englishAnswers={};assembled.completedFields=0;for(const id of Object.keys(assembled.fieldStates))assembled.fieldStates[id]='failed';}

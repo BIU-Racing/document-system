@@ -80,5 +80,8 @@ test('the document page asks only for the fields written to its workbook',async 
  assert.equal(ases.pendingChunkCount,0);
  assert.equal(esf.status,all.status,'the overall status still covers every answer');
  assert.deepEqual(plain([...f.core.documentFieldIds('TSAL','esf')]),['text']);
+ const open=await f.save({text:{status:'unknown',value:'',reason:'ממתין להחלטת הצוות'},other:a('הערה')},saved.revision,'document_scope_02');
+ assert.equal((await f.core.getTranslationSnapshot(f.db,open,{},'esf')).pendingChunkCount,0,'a "טרם נקבע" reason never reaches the workbook');
+ assert.equal((await f.core.getTranslationSnapshot(f.db,open)).pendingChunkCount,2,'the team still gets it translated in its system');
  assert.equal(f.core.translationDocument('esf'),'esf');assert.equal(f.core.translationDocument('xls'),undefined);
 });
