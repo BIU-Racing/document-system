@@ -5,7 +5,7 @@ function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());for(const file of fs.readdirSync('drizzle').filter(x=>x.endsWith('.sql')).sort())sql.exec(fs.readFileSync('drizzle/'+file,'utf8'));
  const db={prepare(query){return {query,args:[],bind(...args){this.args=args;return this},async run(){return {meta:{changes:sql.prepare(query).run(...this.args).changes}}},async first(){return sql.prepare(query).get(...this.args)??null},async all(){return {results:sql.prepare(query).all(...this.args)}}}},async batch(statements){sql.exec('BEGIN');try{const out=statements.map(s=>({meta:{changes:sql.prepare(s.query).run(...s.args).changes}}));sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
  const fields=[{id:'text',label:'תיאור',prompt:'תיאור הנדסי',type:'text'},{id:'other',label:'הערות',type:'text'},{id:'file',type:'file'},{id:'choice',type:'select',options:[{value:'לא',label:'לא'},{value:'NO',label:'פתוח'}]},{id:'numeric',type:'text',sourceInputSchema:{type:'number_with_unit_and_source'}},{id:'table',type:'table',columns:[{id:'description',type:'text'},{id:'proof',type:'file'},{id:'enum',type:'select',options:[{value:'לא'}]},{id:'number',sourceInputSchema:{type:'number_with_unit_and_source'}}]}];
- const catalog={schemaVersion:'test',systems:[{id:'TSAL'},{id:'BMS'}],getSystem:id=>['TSAL','BMS','COORDINATOR'].includes(id)?{id}:undefined,getFields:()=>fields};
+ const catalog={schemaVersion:'test',systems:[{id:'TSAL'},{id:'BMS'}],getSystem:id=>['TSAL','BMS','COORDINATOR'].includes(id)?{id}:undefined,getFields:()=>fields,coverage:{entries:[{fieldId:'text',systemId:'TSAL',official:{document:'ESF'}}]}};
  const env={DB:db},scheduled=[];let identity={userId:'owner',email:'owner@example.invalid'},clock=100000,fetches=0;
  sql.prepare('INSERT INTO workspace VALUES(?,?,?)').run('2027','owner','2026-10-31');for(const [id,role,scope,active]of [['owner','coordinator',[],1],['writer','contributor',['TSAL'],1],['reviewer','reviewer',['TSAL'],1],['other','contributor',['BMS'],1],['disabled','contributor',['TSAL'],0]])sql.prepare('INSERT INTO memberships(subject,role,system_ids,active,created_at) VALUES(?,?,?,?,?)').run(id,role,JSON.stringify(scope),active,'2026-10-31');
  const modules=new Map();function load(file){if(modules.has(file))return modules.get(file);const exports={};modules.set(file,exports);const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const require=name=>{if(name==='@/lib/team-entry')return {teamEntryAllowed:()=>true};if(name==='@/lib/cloud-storage')return {cloudDatabase:db};if(name==='@/lib/email-entry-session')return {readEmailEntryToken:async()=>null};if(name==='next/server')return {after(task){scheduled.push(task)}};if(name==='@/app/chatgpt-auth')return {getChatGPTUser:async()=>identity};if(name==='@/lib/catalog'||name==='./catalog')return catalog;if(name.startsWith('@/'))return load(name.slice(2)+(name.endsWith('.mjs')?'':'.ts'));if(name.startsWith('.'))return load(path.normalize(path.join(path.dirname(file),name+(name.endsWith('.mjs')?'':'.ts'))));throw Error(name)};vm.runInNewContext(code,{exports,require,console,Error,TypeError,Response,Request,Headers,URL,TransformStream,TextEncoder,TextDecoder,crypto:globalThis.crypto,Uint8Array,ArrayBuffer,Map,Set,AbortController,setTimeout,clearTimeout,fetch:(...args)=>config.fetcher(...args),File,FormData},{filename:file});return exports;}
@@ -70,4 +70,15 @@ test('long free text is split without loss, and partial fields are withheld unti
  const f=fixture(t),text='תיאור ארוך. '.repeat(250),plan=await f.content.makeTranslationPlan('TSAL',f.fields,{text:a(text)},'model');
  assert.equal(plan.chunks.map(c=>c.text).join(''),text);assert.ok(plan.chunks.every(c=>c.text.length<=501));
  const incomplete=f.content.assembleTranslation(plan,new Map([[plan.chunks[0].key,'English ']]));assert.equal(incomplete.fieldStates.text,'pending');assert.equal(incomplete.englishAnswers.text,undefined);
+});
+
+test('the document page asks only for the fields written to its workbook',async t=>{
+ const f=fixture(t),saved=await f.save({text:a('הנורה אדומה'),other:a('הערה פנימית ארוכה')},0,'document_scope_01');
+ const all=await f.core.getTranslationSnapshot(f.db,saved),esf=await f.core.getTranslationSnapshot(f.db,saved,{},'esf'),ases=await f.core.getTranslationSnapshot(f.db,saved,{},'ases');
+ assert.equal(all.pendingChunkCount,2);
+ assert.deepEqual(plain(esf.pendingChunks.map(chunk=>chunk.fieldId)),['text']);assert.equal(esf.pendingChunkCount,1);
+ assert.equal(ases.pendingChunkCount,0);
+ assert.equal(esf.status,all.status,'the overall status still covers every answer');
+ assert.deepEqual(plain([...f.core.documentFieldIds('TSAL','esf')]),['text']);
+ assert.equal(f.core.translationDocument('esf'),'esf');assert.equal(f.core.translationDocument('xls'),undefined);
 });
